@@ -1,0 +1,67 @@
+name: Portfolio checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  logs:
+    name: Apache report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: apache-log-report
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v
+      - name: Check both alert thresholds
+        run: |
+          python report.py
+          status=0
+          python report.py --limit 10 || status=$?
+          test "$status" = 1
+
+  web:
+    name: HTTP and Docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: docker-health-service
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m unittest -v
+      - name: Build image and test its readiness probe
+        run: |
+          docker build -t local-health:ci .
+          docker run --detach --name health-lab --publish 127.0.0.1:8000:8000 local-health:ci
+          trap 'docker rm -f health-lab' EXIT
+          curl -fsS --retry 6 --retry-delay 1 --retry-connrefused http://127.0.0.1:8000/ready
+          docker exec health-lab python probe.py
+
+  recovery:
+    name: Backup and restore
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: backup-restore-drill
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: bash test_drill.sh
