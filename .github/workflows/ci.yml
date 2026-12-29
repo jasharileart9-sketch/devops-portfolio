@@ -50,7 +50,19 @@ jobs:
           docker build -t local-health:ci .
           docker run --detach --name health-lab --publish 127.0.0.1:8000:8000 local-health:ci
           trap 'docker rm -f health-lab' EXIT
-          curl -fsS --retry 6 --retry-delay 1 --retry-connrefused http://127.0.0.1:8000/ready
+          # A published port can accept connections before Python starts listening.
+          for attempt in {1..30}; do
+            health=$(docker inspect --format '{{.State.Health.Status}}' health-lab)
+            if [ "$health" = healthy ]; then break; fi
+            if [ "$health" = unhealthy ]; then break; fi
+            sleep 1
+          done
+          if [ "$health" != healthy ]; then
+            docker logs health-lab
+            echo "Container readiness check failed ($health)."
+            exit 1
+          fi
+          curl -fsS --max-time 5 http://127.0.0.1:8000/ready
           docker exec health-lab python probe.py
 
   recovery:
